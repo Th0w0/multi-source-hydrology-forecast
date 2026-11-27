@@ -34,6 +34,67 @@ The ablation study reports that:
 
 These numbers describe the experiment in the report and should not be interpreted as a universal benchmark across datasets or regions.
 
+## Key figures from the report
+
+### 1. Data-integration pipeline
+
+The pipeline first reconstructs each station's upstream network, then extracts discharge, aggregates precipitation and meteorological forcings, and finally joins the sources into a unified feature table.
+
+![Multi-source data-integration pipeline](assets/report-figures/pipeline.png)
+
+See **Report §3.2, p. 4–6** for the detailed processing steps.
+
+### 2. Hydrological memory
+
+The slow decay of the discharge autocorrelation function supports using a long historical context rather than a short, purely local window. This motivates the 365-day encoder context used in the training notebook.
+
+![Autocorrelation of global mean discharge](assets/report-figures/hydrological-memory-acf.png)
+
+See **Report §4.1.1, p. 6**.
+
+### 3. Precipitation–discharge lag
+
+The report finds that precipitation and discharge are not an instantaneous linear relationship: the strongest association appears after a short delay, and Spearman correlation is higher than Pearson correlation. This is evidence for nonlinear rainfall–runoff behavior and supports temporal sequence modeling.
+
+![Precipitation and discharge lag analysis](assets/report-figures/precipitation-discharge-lag.png)
+
+See **Report §4.3, p. 8–9**.
+
+### 4. ERA5 and TIGGE regime comparison
+
+Most meteorological variables have similar seasonal behavior between the historical ERA5 regime and the TIGGE forecast regime. Total precipitation is the important exception: its magnitude and variability do not align well, so it should not be treated as interchangeable without additional bias correction.
+
+![ERA5 and TIGGE seasonal comparison](assets/report-figures/era5-tigge-comparison.png)
+
+See **Report §4.4.1, p. 9–10**.
+
+### 5. Feature normalization
+
+The report applies Z-score normalization to bring variables with very different physical scales into a comparable modeling space. Catchment area additionally benefits from a `log1p` transformation because its raw distribution is strongly right-skewed.
+
+![ERA5 and TIGGE feature distributions before and after normalization](assets/report-figures/forcing-normalization.png)
+
+See **Report §4.4.2, p. 10–11**, and **§4.5, p. 11–12**.
+
+## Report reading guide
+
+| If you want to understand... | Read this section | Pages |
+| --- | --- | ---: |
+| The research question and contribution | Abstract and Introduction | 1–2 |
+| Why particular datasets were chosen | Related Work and excluded datasets | 2–3 |
+| What each data source contains | Data Collection & Preprocessing | 3–4 |
+| How raw sources become one dataset | Data Integration | 4–6 |
+| Why long temporal windows are needed | Temporal structure and ACF | 6–7 |
+| Why gridded precipitation is preferred | Precipitation quality and coverage | 7–8 |
+| How rainfall relates to discharge | Precipitation–discharge dependence | 8–9 |
+| Whether hindcast and forecast inputs are compatible | ERA5/TIGGE consistency | 9–11 |
+| What the model consumes | Forecasting Models, §§5.1–5.4 | 12–14 |
+| How the model is trained and evaluated | Training configuration and metrics | 14–15 |
+| What worked and which inputs matter | Results and ablation study | 15–16 |
+| Caveats and future improvements | Discussion | 16 |
+
+The PDF is the authoritative source for the figures, experiment protocol, and reported numbers; the README is an abbreviated project guide.
+
 ## Data sources
 
 | Source | Role |
