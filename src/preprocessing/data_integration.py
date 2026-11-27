@@ -9,7 +9,7 @@ from datetime import datetime
 import xarray as xr
 
 from collections import defaultdict
-from count_record_grdc import count_records_2020
+from .count_record_grdc import count_records_2020
 from tqdm import tqdm
 from shapely import wkt
 # Add project root to path for src imports
@@ -49,6 +49,11 @@ STEP4_DIR = os.path.join(OUTPUT_DIR, "step4")
 STEP4B_DIR = os.path.join(OUTPUT_DIR, "step4b")
 STEP4C_DIR = os.path.join(OUTPUT_DIR, "step4c")
 FINAL_DIR = os.path.join(OUTPUT_DIR, "final")
+
+# Normalized HydroBASINS data generated during Step 1.  Keep this artifact
+# separate from the raw HydroBASINS input directory so subsequent steps can
+# consume a stable, deduplicated table.
+AGGREGATE_BASIN = os.path.join(STEP1_DIR, "hydrobasins_aggregated.csv")
 
 os.makedirs(STEP1_DIR, exist_ok=True)
 os.makedirs(STEP2_DIR, exist_ok=True)

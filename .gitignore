@@ -1,0 +1,22 @@
+# Local data and generated pipeline artifacts
+data/*
+!data/.gitkeep
+output/
+
+# Python environments and caches
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# Notebook-generated files
+.ipynb_checkpoints/
+
+# Local logs and editor files
+*.log
+.DS_Store
+.vscode/
+.idea/
