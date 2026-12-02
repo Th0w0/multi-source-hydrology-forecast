@@ -1,113 +1,110 @@
+<div align="center">
+
 # Multi-source Hydrology Forecast
 
-Research code for building a basin-level, multi-source dataset for one-day-ahead streamflow forecasting in data-scarce and ungauged basins.
+**Multi-source dataset construction and one-day-ahead streamflow prediction for ungauged basins**
 
-The repository combines observed discharge, precipitation, meteorological reanalysis/forecast products, and static catchment attributes into a common `(grdc_no, date)` dataset. It contains the data-integration pipeline and a research notebook for training an encoder–decoder LSTM prototype.
+[Overview](#overview) · [Data](#multi-source-data-inventory) · [Pipeline](#run-the-data-pipeline) · [Model setup](#forecasting-setup-in-the-notebook) · [Results](#main-findings) · [Limitations](#important-limitations)
 
-> **Project status:** research prototype. The pipeline is designed for reproducible experimentation, not yet for operational flood warning.
+</div>
 
-## Highlights
+## Overview
 
-- Maps GRDC gauging stations to HydroBASINS catchments and reconstructs upstream networks.
-- Aggregates precipitation and meteorological forcings over upstream basins.
-- Integrates NOAA precipitation, ERA5 reanalysis, TIGGE/ECMWF forecast fields, GRDC discharge, HydroBASINS, and HydroATLAS attributes.
-- Validates catchment-area consistency and applies basic physical plausibility checks.
-- Supports two data workflows: station-based precipitation and gridded precipitation.
-- Includes a 365-day historical context and one-day forecast setup in [`notebooks/training_lstm.ipynb`](notebooks/training_lstm.ipynb).
+This project builds a transferable, one-day-ahead streamflow forecasting workflow for ungauged basins in South America. It combines GRDC discharge, NOAA precipitation, ERA5 historical weather, TIGGE forecasts, HydroBASINS drainage topology, and HydroATLAS catchment attributes into a unified basin-day dataset. An encoder–decoder LSTM uses 365 days of historical forcing and the next day's weather forecast to predict daily discharge, with entire basins held out for validation and testing.
 
-## Report and main findings
+The repository contains the data-integration pipeline, station-based and gridded precipitation workflows, and the model-training notebook. Raw source data are not included, so reproducing the workflow requires separate access to the hydrological and meteorological datasets.
 
-The complete study is available in [`reports/report.pdf`](reports/report.pdf).
+For the complete methodology, experiments, and discussion, see [`reports/report.pdf`](reports/report.pdf).
 
-The report evaluates a one-day-ahead streamflow forecasting setup using basin-level dynamic forcings and static catchment attributes. Its baseline test results are:
+## Multi-source data inventory
 
-| Setting | RMSE ↓ | Bias ↓ | Pearson *r* ↑ | NSE ↑ |
+| Source | Information used | Role in the study |
+| --- | --- | --- |
+| [GRDC](https://www.bafg.de/GRDC/EN/Home/homepage_node.html) | Daily discharge, station identifier, observation date, coordinates, and reported catchment area | Ground-truth discharge and the station anchor used to identify the corresponding basin |
+| NOAA gauge precipitation | Station-wise daily precipitation records | Coverage and gap-filling analysis; excluded from the model because 39 of 52 GRDC stations lack colocated rain gauges |
+| NOAA gridded precipitation | Daily gridded rainfall with complete study-region coverage | Area-weighted precipitation over each station's complete upstream drainage area |
+| NASA IMERG | Satellite precipitation estimates on a continuous grid | Supplementary source for evaluating and filling gaps in NOAA gauge precipitation |
+| [ERA5](https://cds.climate.copernicus.eu/datasets/reanalysis-era5-single-levels) | Reanalysis fields for `t2m`, `tp`, `sp`, `ssr`, and `str` | Basin-aggregated historical meteorological forcing |
+| TIGGE | Ensemble forecasts for the same five meteorological variables | Basin-aggregated forecast meteorological forcing |
+| HydroBASINS | Hierarchical basin boundaries and drainage topology | Station-to-basin mapping, upstream-network reconstruction, and spatial aggregation |
+| HydroATLAS | Topography, geology, soil, land cover, climate indices, and upstream descriptors | Static basin conditioning |
+
+The pipeline harmonizes the selected inputs by station, basin, date, spatial support, and physical units. Its final table contains dynamic forcings, static catchment attributes, and observed discharge under the common key `(grdc_no, date)`. GRDC discharge is the supervised target—not an input to the encoder or decoder—so the model can be evaluated on basins whose discharge history is unavailable at inference time.
+
+## Main findings
+
+The model was evaluated on held-out basins to measure how well it transfers to catchments that were not seen during training. The table below compares the one-day-ahead predictions from this project with the Caravan baseline. Lower RMSE indicates smaller prediction errors, bias closer to zero indicates less systematic over- or underprediction, and higher Pearson correlation and NSE indicate that the predictions follow the observed streamflow dynamics more closely. Although this project has a higher RMSE than the baseline, it achieves near-zero bias and substantially stronger correlation and NSE.
+
+| Setting | RMSE ↓ | Bias (closer to 0) | Pearson *r* ↑ | NSE ↑ |
 | --- | ---: | ---: | ---: | ---: |
 | Caravan baseline | 1.839 | -0.916 | 0.044 | -1.093 |
 | This project | 2.094 | -0.001 | 0.806 | 0.634 |
 
-The ablation study reports that:
+An ablation experiment was then used to estimate how much each input group contributes to the forecast. Starting from the full model, one source of information was removed at a time while the remaining setup was kept unchanged. Comparing each reduced model with the all-input configuration shows whether the removed input provides useful information or overlaps with other features.
 
-- Removing NOAA precipitation increases RMSE by about 5% and reduces NSE by more than 30%.
-- Removing static catchment attributes increases RMSE by about 36.3% and reduces NSE by about 49.5%.
-- Removing meteorological precipitation `tp` slightly improves the reported baseline, suggesting redundancy or a regime mismatch with the explicit precipitation forcing.
+| Inputs | RMSE ↓ | Bias (closer to 0) | Pearson *r* ↑ | NSE ↑ |
+| --- | ---: | ---: | ---: | ---: |
+| All inputs | 2.094 | -0.001 | 0.806 | 0.634 |
+| Without ERA5 precipitation `tp` | 2.025 | -0.173 | 0.830 | 0.658 |
+| Without NOAA precipitation | 2.899 | -0.421 | 0.775 | 0.597 |
+| Without static attributes | 2.853 | 0.925 | 0.784 | 0.320 |
 
-These numbers describe the experiment in the report and should not be interpreted as a universal benchmark across datasets or regions.
+Removing NOAA precipitation increases RMSE by about **38.4%** and reduces NSE by about **5.8%**, showing that it contributes useful rainfall information. Removing static catchment attributes increases RMSE by about **36.2%** and reduces NSE by about **49.5%**, indicating that basin characteristics are especially important when forecasting unseen catchments. By contrast, removing ERA5 precipitation (`tp`) slightly improves RMSE, correlation, and NSE, suggesting that it may be redundant with NOAA precipitation or inconsistent with the forecast-input regime.
 
-## Key figures from the report
+These numbers describe this experiment and should not be interpreted as a universal benchmark across datasets or regions.
+
+## Workflow and data insights
 
 ### 1. Data-integration pipeline
 
-The pipeline first reconstructs each station's upstream network, then extracts discharge, aggregates precipitation and meteorological forcings, and finally joins the sources into a unified feature table.
+The pipeline gathers information from source-specific file formats and converts it to a common spatial and temporal unit: one daily record per GRDC station and its complete upstream drainage area. GRDC text files provide station coordinates, reported catchment area, and observed discharge; HydroBASINS and HydroATLAS provide basin polygons, river connectivity, and static catchment properties; NOAA precipitation is read from station CSV or gridded NetCDF files; and ERA5 and TIGGE meteorological fields are read from NetCDF and GRIB files with `xarray` and `cfgrib`.
 
-![Multi-source data-integration pipeline](assets/report-figures/pipeline.png)
+Integration proceeds in four main stages:
 
-See **Report §3.2, p. 4–6** for the detailed processing steps.
+1. **Locate each gauge.** A point-in-polygon spatial join assigns every GRDC station to a HydroATLAS basin. If a station lies on a shared boundary and matches multiple polygons, the smallest candidate upstream area is selected. The mapped basin area is checked against the catchment area reported by GRDC.
+2. **Reconstruct the drainage area.** HydroBASINS `NEXT_DOWN` links are reversed into a river-network graph. A loop-safe depth-first search then traces every sub-basin upstream of the gauge, and the summed sub-basin area is compared with HydroATLAS upstream area as a topology check.
+3. **Aggregate source data.** Polygon masks extract gridded NOAA, ERA5, and TIGGE values for each sub-basin. Daily forcing values and HydroATLAS attributes are then combined across the full upstream network using sub-basin area as the weight. The station-based precipitation workflow first averages available gauges within each sub-basin before applying the same upstream weighting.
+4. **Align and validate records.** Discharge, precipitation, historical forcing, forecast forcing, and static attributes are joined on `(grdc_no, date)`. The pipeline retains common station-days, normalizes units, applies physical-range checks, and writes intermediate outputs for each stage before producing the final modeling table.
 
-### 2. Hydrological memory
+<p align="center">
+  <img src="assets/report-figures/pipeline.png" alt="Flowchart of the multi-source data-integration pipeline" width="920">
+</p>
 
-The slow decay of the discharge autocorrelation function supports using a long historical context rather than a short, purely local window. This motivates the 365-day encoder context used in the training notebook.
+### 2. Exploratory analysis of hydrological memory
 
-![Autocorrelation of global mean discharge](assets/report-figures/hydrological-memory-acf.png)
+An exploratory temporal analysis was performed on the discharge series to determine how much information about current river conditions is retained from previous days. The autocorrelation function (ACF) measures this dependence across lags of up to 400 days, making it possible to assess whether streamflow behaves as a short-lived response to recent weather or reflects longer basin-memory processes such as seasonal storage, soil moisture, and groundwater release.
 
-See **Report §4.1.1, p. 6**.
+The analysis shows that discharge autocorrelation decays slowly rather than disappearing after a short lag. This provides an evidence-based reason to preserve a long input history: a model trained only on recent observations could miss persistent and seasonal hydrological behavior. The finding therefore informs two concrete modeling decisions—the use of a recurrent sequence model and a 365-day encoder window—so the EDA directly connects observed river dynamics to the forecasting design.
 
-### 3. Precipitation–discharge lag
+<p align="center">
+  <img src="assets/report-figures/hydrological-memory-acf.png" alt="Autocorrelation of global mean discharge over a 400-day lag" width="920">
+</p>
 
-The report finds that precipitation and discharge are not an instantaneous linear relationship: the strongest association appears after a short delay, and Spearman correlation is higher than Pearson correlation. This is evidence for nonlinear rainfall–runoff behavior and supports temporal sequence modeling.
+### 3. Rainfall–discharge timing
 
-![Precipitation and discharge lag analysis](assets/report-figures/precipitation-discharge-lag.png)
+The dual-axis time series below shows that discharge changes follow rainfall with a visible delay. Lag-correlation analysis found that Pearson correlation peaks at a 2-day lag, while Spearman correlation peaks at a 3-day lag and remains consistently higher. Together, these results support nonlinear temporal sequence modeling.
 
-See **Report §4.3, p. 8–9**.
+<p align="center">
+  <img src="assets/report-figures/precipitation-discharge-lag.png" alt="Dual-axis time series comparing rainfall and discharge during 2022" width="960">
+</p>
 
-### 4. ERA5 and TIGGE regime comparison
+### 4. ERA5–TIGGE input compatibility analysis
 
-Most meteorological variables have similar seasonal behavior between the historical ERA5 regime and the TIGGE forecast regime. Total precipitation is the important exception: its magnitude and variability do not align well, so it should not be treated as interchangeable without additional bias correction.
+The forecasting workflow combines two meteorological regimes: ERA5 reanalysis describes the historical context supplied to the encoder, while TIGGE provides the forecast-day inputs used by the decoder. Before using them in the same model, their seasonal patterns, magnitudes, and variability were compared for temperature, pressure, radiation, and precipitation. This analysis checks for distribution shift that could make the model respond to a change in data source rather than to a real change in weather.
 
-![ERA5 and TIGGE seasonal comparison](assets/report-figures/era5-tigge-comparison.png)
+Temperature, pressure, and radiation show broadly compatible seasonal behavior, supporting their use across the historical and forecast parts of the sequence after normalization. Total precipitation is the main exception: its scale and variability differ noticeably between ERA5 and TIGGE. Identifying this mismatch is valuable because it exposes a potential source of forecast error before training, motivates source-aware normalization or bias correction, and helps explain why removing ERA5 precipitation slightly improves the ablation results. The comparison therefore serves as an input-quality and modeling-risk assessment, not only as a descriptive visualization.
 
-See **Report §4.4.1, p. 9–10**.
+<p align="center">
+  <img src="assets/report-figures/era5-tigge-comparison.png" alt="Five-panel seasonal comparison of ERA5 hindcast and TIGGE forecast variables" width="960">
+</p>
 
 ### 5. Feature normalization
 
-The report applies Z-score normalization to bring variables with very different physical scales into a comparable modeling space. Catchment area additionally benefits from a `log1p` transformation because its raw distribution is strongly right-skewed.
+The displayed comparison shows how Z-score normalization brings ERA5 and TIGGE variables with very different physical scales into a comparable modeling space. Catchment area additionally benefits from a `log1p` transformation because its raw distribution is strongly right-skewed.
 
-![ERA5 and TIGGE feature distributions before and after normalization](assets/report-figures/forcing-normalization.png)
-
-See **Report §4.4.2, p. 10–11**, and **§4.5, p. 11–12**.
-
-## Report reading guide
-
-| If you want to understand... | Read this section | Pages |
-| --- | --- | ---: |
-| The research question and contribution | Abstract and Introduction | 1–2 |
-| Why particular datasets were chosen | Related Work and excluded datasets | 2–3 |
-| What each data source contains | Data Collection & Preprocessing | 3–4 |
-| How raw sources become one dataset | Data Integration | 4–6 |
-| Why long temporal windows are needed | Temporal structure and ACF | 6–7 |
-| Why gridded precipitation is preferred | Precipitation quality and coverage | 7–8 |
-| How rainfall relates to discharge | Precipitation–discharge dependence | 8–9 |
-| Whether hindcast and forecast inputs are compatible | ERA5/TIGGE consistency | 9–11 |
-| What the model consumes | Forecasting Models, §§5.1–5.4 | 12–14 |
-| How the model is trained and evaluated | Training configuration and metrics | 14–15 |
-| What worked and which inputs matter | Results and ablation study | 15–16 |
-| Caveats and future improvements | Discussion | 16 |
-
-The PDF is the authoritative source for the figures, experiment protocol, and reported numbers; the README is an abbreviated project guide.
-
-## Data sources
-
-| Source | Role |
-| --- | --- |
-| [GRDC](https://www.bafg.de/GRDC/EN/Home/homepage_node.html) | Daily observed river discharge and station metadata |
-| NOAA precipitation products | Gauge and gridded precipitation forcing |
-| NASA IMERG | Supplementary precipitation used in the report's gap-filling analysis |
-| [ERA5](https://cds.climate.copernicus.eu/datasets/reanalysis-era5-single-levels) | Historical meteorological reanalysis |
-| TIGGE / ECMWF | Meteorological forecast forcing |
-| HydroBASINS | Basin geometry and upstream/downstream topology |
-| HydroATLAS | Static hydro-environmental basin attributes |
-
-The raw datasets are not committed to this repository. Obtain access to the project data archive and extract it under `data/` before running the pipeline.
+<p align="center">
+  <img src="assets/report-figures/forcing-normalization.png" alt="Four-panel comparison of ERA5 and TIGGE feature distributions before and after Z-score normalization" width="960">
+</p>
 
 ## Repository layout
 
@@ -237,33 +234,18 @@ The notebook currently contains environment-specific paths such as `/kaggle/inpu
 - Raw data access and provenance are not fully automated.
 - The training notebook is exploratory and is not exposed as a stable command-line training pipeline.
 - Reproducibility would be improved by pinning dependency versions, saving normalization statistics, and exporting model checkpoints/configuration.
-- The report focuses on South America and a one-day lead time; results should not be generalized to other domains without re-evaluation.
+- The study focuses on South America and a one-day lead time; results should not be generalized to other domains without re-evaluation.
 - The current repository does not include a deployed inference service, monitoring, uncertainty estimates, or operational warning thresholds.
-
-## Suggested next steps
-
-1. Add a `data/README.md` describing exact download locations, file naming, licensing, and checksums.
-2. Pin dependencies in `requirements-lock.txt` or migrate to `pyproject.toml`.
-3. Move notebook constants into a versioned YAML/TOML configuration.
-4. Add a small public smoke-test fixture so the pipeline can run without the private/raw archive.
-5. Add unit tests for GRDC parsing, date filtering, missing-value handling, upstream tracing, and physical bounds.
-6. Add a CI workflow for import checks, linting, and the smoke test.
-7. Export a machine-readable results table and model configuration alongside the report.
-8. Add `CITATION.cff`, an explicit license, and a changelog before presenting the repository as a reusable research package.
 
 ## Citation
 
-For the current study, cite the report in [`reports/report.pdf`](reports/report.pdf) and the repository:
+To cite this repository:
 
 ```bibtex
 @misc{multi_source_hydrology_forecast,
   title  = {Multi-source Hydrology Forecast},
-  author = {Ho Bao Thu and collaborators},
+  author = {Ho Bao Thu and Ha Viet Khanh and Tran Kim Cuong and Dang Thinh Tuong Minh and Nguyen Tat Thanh and Le Anh Son and Hoang Nguyen Long and Nguyen Trong Minh Phuong},
   year   = {2026},
   url    = {https://github.com/Th0w0/multi-source-hydrology-forecast}
 }
 ```
-
-## License
-
-No license file is currently present. Add a license before redistributing the code or datasets.
